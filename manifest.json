@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.k1bit.virtual-keyboard",
+  "name": "Virtual Keyboard",
+  "version": "1.0.0",
+  "author": "k1bit",
+  "license": "MIT",
+  "description": "Draggable horizontal/vertical on-screen keyboard in the Omarchy bar with a dedicated Superwhisper dictation toggle key.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Keyboard",
+    "description": "Mouse-accessible digital keyboard with horizontal/vertical toggle and Superwhisper dictation key.",
+    "category": "Widgets",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
