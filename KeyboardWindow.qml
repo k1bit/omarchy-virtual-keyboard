@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.SystemTray
 import qs.Commons
@@ -115,14 +116,92 @@ PanelWindow {
     Util.execArgv(["superwhisper", "record"])
   }
 
-  function handleKeyPress(item) {
-    if (!item) return
+  function stopRepeat(cancelRepeatProc) {
+    keyHoldTimer.stop()
+    keyRepeatTimer.stop()
+    activeRepeatItem = null
+    if (cancelRepeatProc && inFlightFromRepeat && wtypeProc.running) {
+      wtypeProc.running = false
+    }
+  }
+
+  function discardPendingInput() {
+    keyHoldTimer.stop()
+    keyRepeatTimer.stop()
+    activeRepeatItem = null
+    pendingWtypeArgv = null
+    if (wtypeProc.running) wtypeProc.running = false
+    inFlightFromRepeat = false
+  }
+
+  property var pendingWtypeArgv: null
+  property bool inFlightFromRepeat: false
+  property var activeRepeatItem: null
+
+  onShownChanged: {
+    if (!shown) {
+      dragging = false
+      discardPendingInput()
+    }
+  }
+
+  Process {
+    id: wtypeProc
+    running: false
+    onExited: {
+      if (!window.shown) {
+        window.pendingWtypeArgv = null
+        window.inFlightFromRepeat = false
+        return
+      }
+      if (window.pendingWtypeArgv) {
+        var nextArgv = window.pendingWtypeArgv
+        window.pendingWtypeArgv = null
+        window.inFlightFromRepeat = false
+        command = nextArgv
+        running = true
+      } else {
+        window.inFlightFromRepeat = false
+      }
+    }
+  }
+
+  Timer {
+    id: keyHoldTimer
+    interval: 360
+    repeat: false
+    onTriggered: {
+      if (window.shown && window.activeRepeatItem && window.activeRepeatItem.repeatable) {
+        keyRepeatTimer.start()
+      }
+    }
+  }
+
+  Timer {
+    id: keyRepeatTimer
+    interval: 60
+    repeat: true
+    onTriggered: {
+      if (window.shown && window.activeRepeatItem && window.activeRepeatItem.repeatable) {
+        window.handleKeyPress(window.activeRepeatItem, true)
+      } else {
+        stop()
+      }
+    }
+  }
+
+  function handleKeyPress(item, isRepeat) {
+    if (!item || !window.shown) return
     if (item.kind === "mod") {
-      toggleModifier(item.mod)
+      if (!isRepeat) toggleModifier(item.mod)
       return
     }
     if (item.kind === "superwhisper") {
-      triggerSuperwhisper()
+      if (!isRepeat) triggerSuperwhisper()
+      return
+    }
+    // Keep repeat input strictly bounded to one in-flight wtype process.
+    if (isRepeat && (wtypeProc.running || pendingWtypeArgv !== null)) {
       return
     }
     var argv = KeyboardModel.buildWtypeArgv(item, {
@@ -132,11 +211,18 @@ PanelWindow {
       alt: altActive,
       logo: superActive
     })
-    if (argv) Util.execArgv(argv)
     shiftActive = false
     ctrlActive = false
     altActive = false
     superActive = false
+    if (!argv || !window.shown) return
+    if (wtypeProc.running) {
+      pendingWtypeArgv = argv
+    } else {
+      inFlightFromRepeat = !!isRepeat
+      wtypeProc.command = argv
+      wtypeProc.running = true
+    }
   }
 
   visible: shown
@@ -431,23 +517,6 @@ PanelWindow {
                 }
               }
 
-              Timer {
-                id: keyHoldTimer
-                interval: 360
-                repeat: false
-                onTriggered: if (keyRect.isRepeatable && keyMouse.pressed) keyRepeatTimer.start()
-              }
-
-              Timer {
-                id: keyRepeatTimer
-                interval: 60
-                repeat: true
-                onTriggered: {
-                  if (keyRect.isRepeatable && keyMouse.pressed) window.handleKeyPress(keyRect.modelData)
-                  else stop()
-                }
-              }
-
               MouseArea {
                 id: keyMouse
                 anchors.fill: parent
@@ -455,17 +524,16 @@ PanelWindow {
                 cursorShape: Qt.PointingHandCursor
                 onPressed: function(mouse) {
                   if (mouse.button !== Qt.LeftButton) return
-                  window.handleKeyPress(keyRect.modelData)
-                  if (keyRect.isRepeatable) keyHoldTimer.restart()
+                  window.stopRepeat(false)
+                  window.handleKeyPress(keyRect.modelData, false)
+                  if (keyRect.isRepeatable) {
+                    window.activeRepeatItem = keyRect.modelData
+                    keyHoldTimer.restart()
+                  }
                 }
-                onReleased: {
-                  keyHoldTimer.stop()
-                  keyRepeatTimer.stop()
-                }
-                onCanceled: {
-                  keyHoldTimer.stop()
-                  keyRepeatTimer.stop()
-                }
+                onReleased: window.stopRepeat(true)
+                onCanceled: window.stopRepeat(true)
+                onExited: if (pressed) window.stopRepeat(true)
               }
             }
           }
