@@ -121,20 +121,21 @@ PanelWindow {
     keyRepeatTimer.stop()
     activeRepeatItem = null
     if (cancelRepeatProc && inFlightFromRepeat && wtypeProc.running) {
+      wtypeDeadlineTimer.stop()
       wtypeProc.running = false
+      inFlightFromRepeat = false
     }
   }
 
   function discardPendingInput() {
     keyHoldTimer.stop()
     keyRepeatTimer.stop()
+    wtypeDeadlineTimer.stop()
     activeRepeatItem = null
-    pendingWtypeArgv = null
     if (wtypeProc.running) wtypeProc.running = false
     inFlightFromRepeat = false
   }
 
-  property var pendingWtypeArgv: null
   property bool inFlightFromRepeat: false
   property var activeRepeatItem: null
 
@@ -149,20 +150,19 @@ PanelWindow {
     id: wtypeProc
     running: false
     onExited: {
-      if (!window.shown) {
-        window.pendingWtypeArgv = null
-        window.inFlightFromRepeat = false
-        return
-      }
-      if (window.pendingWtypeArgv) {
-        var nextArgv = window.pendingWtypeArgv
-        window.pendingWtypeArgv = null
-        window.inFlightFromRepeat = false
-        command = nextArgv
-        running = true
-      } else {
-        window.inFlightFromRepeat = false
-      }
+      wtypeDeadlineTimer.stop()
+      window.inFlightFromRepeat = false
+    }
+  }
+
+  // Enforce an execution deadline so a slow wtype process cannot emit late keys after focus changes.
+  Timer {
+    id: wtypeDeadlineTimer
+    interval: 250
+    repeat: false
+    onTriggered: {
+      if (wtypeProc.running) wtypeProc.running = false
+      window.inFlightFromRepeat = false
     }
   }
 
@@ -200,8 +200,8 @@ PanelWindow {
       if (!isRepeat) triggerSuperwhisper()
       return
     }
-    // Keep repeat input strictly bounded to one in-flight wtype process.
-    if (isRepeat && (wtypeProc.running || pendingWtypeArgv !== null)) {
+    // Bound concurrency to one in-flight wtype process and drop stale input when busy.
+    if (wtypeProc.running) {
       return
     }
     var argv = KeyboardModel.buildWtypeArgv(item, {
@@ -216,13 +216,10 @@ PanelWindow {
     altActive = false
     superActive = false
     if (!argv || !window.shown) return
-    if (wtypeProc.running) {
-      pendingWtypeArgv = argv
-    } else {
-      inFlightFromRepeat = !!isRepeat
-      wtypeProc.command = argv
-      wtypeProc.running = true
-    }
+    inFlightFromRepeat = !!isRepeat
+    wtypeProc.command = argv
+    wtypeProc.running = true
+    wtypeDeadlineTimer.restart()
   }
 
   visible: shown
