@@ -11,7 +11,7 @@ import qs.Ui
 import "KeyboardModel.js" as KeyboardModel
 
 // Draggable floating digital keyboard that never steals Wayland focus
-// (WlrKeyboardFocus.None) so wtype injects directly into the active window.
+// (WlrKeyboardFocus.None) and emits standard US evdev keycodes via zwp_virtual_keyboard_v1.
 PanelWindow {
   id: window
 
@@ -116,52 +116,71 @@ PanelWindow {
     Util.execArgv(["superwhisper", "record"])
   }
 
-  function stopRepeat(cancelRepeatProc) {
+  function stopRepeat() {
     keyHoldTimer.stop()
     keyRepeatTimer.stop()
     activeRepeatItem = null
-    if (cancelRepeatProc && inFlightFromRepeat && wtypeProc.running) {
-      wtypeDeadlineTimer.stop()
-      wtypeProc.running = false
-      inFlightFromRepeat = false
-    }
   }
 
   function discardPendingInput() {
     keyHoldTimer.stop()
     keyRepeatTimer.stop()
-    wtypeDeadlineTimer.stop()
+    keyDeadlineTimer.stop()
     activeRepeatItem = null
-    if (wtypeProc.running) wtypeProc.running = false
+    keyBusy = false
     inFlightFromRepeat = false
   }
 
+  readonly property string vkbdScript: decodeURIComponent(
+    Qt.resolvedUrl("vkbd.py").toString().replace(/^file:\/\//, "")
+  )
+  property bool vkbdReady: false
+  property bool keyBusy: false
   property bool inFlightFromRepeat: false
   property var activeRepeatItem: null
 
   onShownChanged: {
     if (!shown) {
       dragging = false
+      vkbdReady = false
       discardPendingInput()
     }
   }
 
   Process {
-    id: wtypeProc
-    running: false
-    onExited: {
-      wtypeDeadlineTimer.stop()
-      window.inFlightFromRepeat = false
+    id: vkbdProc
+    command: ["/usr/bin/python3", window.vkbdScript]
+    running: window.shown
+    stdinEnabled: true
+    onRunningChanged: {
+      if (!running) {
+        window.vkbdReady = false
+        window.keyBusy = false
+        window.inFlightFromRepeat = false
+      }
+    }
+    stdout: SplitParser {
+      onRead: function(line) {
+        var msg = (line || "").trim()
+        if (msg === "ready") {
+          window.vkbdReady = true
+          window.keyBusy = false
+        } else if (msg === "ok") {
+          keyDeadlineTimer.stop()
+          window.keyBusy = false
+          window.inFlightFromRepeat = false
+        }
+      }
     }
   }
 
-  // Enforce an execution deadline so a slow wtype process cannot emit late keys after focus changes.
+  // Enforce an execution deadline so a slow input roundtrip cannot block subsequent keys.
   Timer {
-    id: wtypeDeadlineTimer
+    id: keyDeadlineTimer
     interval: 250
     repeat: false
     onTriggered: {
-      if (wtypeProc.running) wtypeProc.running = false
+      window.keyBusy = false
       window.inFlightFromRepeat = false
     }
   }
@@ -200,26 +219,26 @@ PanelWindow {
       if (!isRepeat) triggerSuperwhisper()
       return
     }
-    // Bound concurrency to one in-flight wtype process and drop stale input when busy.
-    if (wtypeProc.running) {
+    // Bound concurrency to one in-flight virtual keyboard event and drop busy input immediately.
+    if (!vkbdProc.running || !window.vkbdReady || window.keyBusy) {
       return
     }
-    var argv = KeyboardModel.buildWtypeArgv(item, {
+    var cmd = KeyboardModel.buildKeyCommand(item, {
       shift: shiftActive,
       caps: capsActive,
       ctrl: ctrlActive,
       alt: altActive,
       logo: superActive
-    })
+    }, fnActive)
     shiftActive = false
     ctrlActive = false
     altActive = false
     superActive = false
-    if (!argv || !window.shown) return
+    if (!cmd || !window.shown) return
+    keyBusy = true
     inFlightFromRepeat = !!isRepeat
-    wtypeProc.command = argv
-    wtypeProc.running = true
-    wtypeDeadlineTimer.restart()
+    keyDeadlineTimer.restart()
+    vkbdProc.write(cmd)
   }
 
   visible: shown
@@ -342,7 +361,40 @@ PanelWindow {
             }
           }
 
-          // Fn layer toggle (1-0 vs F1-F12)
+          // Quick Esc key in header bar for 1-tap Escape in both orientations
+          Rectangle {
+            Layout.preferredWidth: Style.space(34)
+            Layout.preferredHeight: window.headerHeight
+            radius: Style.space(5)
+            color: escMouse.pressed
+              ? Util.alpha(Commons.Color.popups.text, 0.24)
+              : (escMouse.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.12) : Util.alpha(Commons.Color.popups.text, 0.05))
+            border.width: 1
+            border.color: escMouse.containsMouse ? Util.alpha(Commons.Color.popups.text, 0.35) : Util.alpha(Commons.Color.popups.text, 0.16)
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "Esc"
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              color: Commons.Color.popups.text
+            }
+
+            MouseArea {
+              id: escMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onPressed: function(mouse) {
+                if (mouse.button !== Qt.LeftButton) return
+                window.stopRepeat()
+                window.handleKeyPress({ id: "Escape", label: "Esc", code: 1, kind: "special" }, false)
+              }
+            }
+          }
+
+          // Fn layer toggle (1-0 vs F1-F12 and nav keys)
           Rectangle {
             Layout.preferredWidth: Style.space(34)
             Layout.preferredHeight: window.headerHeight
@@ -502,10 +554,10 @@ PanelWindow {
                     if (window.swProcessing) return window.verticalLayout ? "󰔟" : "󰔟 Wait"
                     return keyRect.modelData.label
                   }
-                  return KeyboardModel.displayLabel(keyRect.modelData, window.shiftActive, window.capsActive)
+                  return KeyboardModel.displayLabel(keyRect.modelData, window.shiftActive, window.capsActive, window.fnActive)
                 }
                 font.family: Style.font.family
-                font.pixelSize: keyRect.modelData.label.length > 2 && !keyRect.isSw ? Style.font.caption : Style.font.body
+                font.pixelSize: KeyboardModel.displayLabel(keyRect.modelData, window.shiftActive, window.capsActive, window.fnActive).length > 2 && !keyRect.isSw ? Style.font.caption : Style.font.body
                 font.bold: keyRect.isActive || keyRect.isSw
                 color: {
                   if (keyRect.isSw && window.swRecording) return Commons.Color.urgent
@@ -521,16 +573,23 @@ PanelWindow {
                 cursorShape: Qt.PointingHandCursor
                 onPressed: function(mouse) {
                   if (mouse.button !== Qt.LeftButton) return
-                  window.stopRepeat(false)
+                  window.stopRepeat()
                   window.handleKeyPress(keyRect.modelData, false)
                   if (keyRect.isRepeatable) {
-                    window.activeRepeatItem = keyRect.modelData
+                    window.activeRepeatItem = {
+                      id: keyRect.modelData.id,
+                      label: keyRect.modelData.label,
+                      code: keyRect.modelData.code,
+                      fnCode: keyRect.modelData.fnCode,
+                      kind: keyRect.modelData.kind,
+                      repeatable: true
+                    }
                     keyHoldTimer.restart()
                   }
                 }
-                onReleased: window.stopRepeat(true)
-                onCanceled: window.stopRepeat(true)
-                onExited: if (pressed) window.stopRepeat(true)
+                onReleased: window.stopRepeat()
+                onCanceled: window.stopRepeat()
+                onExited: if (pressed) window.stopRepeat()
               }
             }
           }

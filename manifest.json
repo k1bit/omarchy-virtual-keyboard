@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.k1bit.virtual-keyboard",
   "name": "Virtual Keyboard",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "k1bit",
   "license": "MIT",
   "description": "Draggable horizontal/vertical on-screen keyboard in the Omarchy bar with a dedicated Superwhisper dictation toggle key.",

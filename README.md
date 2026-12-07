@@ -13,15 +13,15 @@ A mouse-accessible, draggable on-screen keyboard widget for `omarchy-shell` with
 ## Features
 
 - **Top bar toggle:** Click the `󰌌` icon on the Omarchy bar to show or hide the keyboard.
-- **No focus stealing:** Uses a non-focusing Wayland layer surface (`WlrKeyboardFocus.None`) so key clicks type straight into your active window.
+- **No focus stealing:** Uses a non-focusing Wayland layer surface (`WlrKeyboardFocus.None`) and emits standard US `evdev` keycodes over `zwp_virtual_keyboard_v1`, so key clicks and compositor shortcuts (`Super + Tab`, `Super + 1–0`, `Alt + Tab`, `Ctrl + ...`) work identically to a physical keyboard.
 - **Horizontal & vertical modes:** Switch between compact horizontal and vertical layouts with one click (`↕ Vert` / `↔ Horiz`).
 - **Draggable anywhere:** Drag the keyboard header bar to place it anywhere on screen; bounds stay clamped within your monitor.
-- **Modifiers & function keys:** Supports sticky/one-shot `Shift`, `Ctrl`, `Alt`, `Sup`, `Caps`, plus an `Fn` toggle row for `F1`–`F12` and media keys.
+- **Modifiers, Esc & Fn layer:** Quick header `Esc` button, sticky/one-shot `Shift`, `Ctrl`, `Alt`, `Super`, `Caps`, plus an `Fn` toggle for `F1`–`F12` and `Home`/`End`/`PgUp`/`PgDn`/`Ins`.
 - **Superwhisper dictation toggle:** Dedicated `󰍬` / `Dictate` key toggles Superwhisper voice dictation on and off (`superwhisper record`).
 
 ## Dependencies
 
-- **Required:** `wtype` on `PATH` (Arch Linux package: `wtype`, used to inject Wayland key events)
+- **Required:** `python3` and `xkbcli` (`libxkbcommon`, standard on Wayland/Omarchy)
 - **Optional:** `superwhisper` CLI on `PATH` (only used when clicking the dictation toggle key)
 
 ## Installation
